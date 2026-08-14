@@ -1,5 +1,16 @@
 # Field Estimate Tool
 
+## Solution
+
+Minimal on-site estimate builder: open [`index.html`](index.html) via a static server.
+
+```bash
+python3 -m http.server 8000
+# http://localhost:8000
+```
+
+Write-up: [`APPROACH.md`](APPROACH.md)
+
 ## The Problem
 
 Our HVAC technicians are losing time on every service call.

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Field Estimate</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color: #1a1a1a; }
+    body { max-width: 42rem; margin: 1rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.35rem; margin-bottom: .25rem; }
+    .sub { color: #555; font-size: .9rem; margin-bottom: 1.25rem; }
+    label { display: block; font-size: .8rem; font-weight: 600; margin: .75rem 0 .25rem; }
+    select, input, button { width: 100%; padding: .55rem .65rem; font: inherit; box-sizing: border-box; }
+    button { background: #0b5fff; color: #fff; border: 0; border-radius: 6px; cursor: pointer; margin-top: .75rem; }
+    button.secondary { background: #444; }
+    button.danger { background: #b00020; width: auto; margin: 0; padding: .25rem .5rem; font-size: .8rem; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+    #lines { list-style: none; padding: 0; margin: 1rem 0; }
+    #lines li { display: flex; justify-content: space-between; gap: .5rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid #ddd; }
+    #lines span { flex: 1; }
+    .total { font-size: 1.25rem; font-weight: 700; text-align: right; margin: 1rem 0; }
+    .meta { background: #f4f4f4; padding: .75rem; border-radius: 6px; font-size: .9rem; margin-top: .5rem; }
+    @media print {
+      body > *:not(#estimate) { display: none !important; }
+      #estimate { display: block !important; }
+    }
+    #estimate { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Field Estimate</h1>
+  <p class="sub">Build a customer-ready quote on-site in under a minute.</p>
+
+  <label for="customer">Customer</label>
+  <select id="customer"><option value="">Select customer…</option></select>
+  <div id="customerMeta" class="meta" hidden></div>
+
+  <label for="labor">Labor</label>
+  <select id="labor"></select>
+  <div class="row">
+    <div>
+      <label for="hours">Hours</label>
+      <input id="hours" type="number" min="0" step="0.25" value="1" />
+    </div>
+    <div>
+      <label>&nbsp;</label>
+      <button type="button" id="addLabor">Add labor</button>
+    </div>
+  </div>
+
+  <label for="equipment">Equipment / parts</label>
+  <select id="equipment"></select>
+  <button type="button" id="addEquipment">Add equipment</button>
+
+  <ul id="lines"></ul>
+  <div class="total">Total: $<span id="total">0.00</span></div>
+  <button type="button" class="secondary" id="printBtn">Print / share estimate</button>
+
+  <section id="estimate"></section>
+
+  <script>
+    const lines = [];
+    const $ = (id) => document.getElementById(id);
+
+    const cost = (item) => Number(item.baseCost ?? item.base_cost ?? 0);
+    const propertyType = (c) => c.propertyType ?? c.property_type ?? '—';
+    const sqft = (c) => c.squareFootage ?? c.sqft ?? '—';
+
+    function money(n) { return Number(n).toFixed(2); }
+
+    function renderLines() {
+      $('lines').innerHTML = lines.map((l, i) =>
+        `<li><span>${l.label}</span><strong>$${money(l.amount)}</strong>
+         <button type="button" class="danger" data-i="${i}">✕</button></li>`
+      ).join('');
+      $('total').textContent = money(lines.reduce((s, l) => s + l.amount, 0));
+    }
+
+    function selectedOption(sel) {
+      return sel.options[sel.selectedIndex];
+    }
+
+    async function init() {
+      const [customers, equipment, labor] = await Promise.all([
+        fetch('data/customers.json').then((r) => r.json()),
+        fetch('data/equipment.json').then((r) => r.json()),
+        fetch('data/labor_rates.json').then((r) => r.json()),
+      ]);
+
+      $('customer').innerHTML += customers.map((c) =>
+        `<option value="${c.id}">${c.name}</option>`
+      ).join('');
+
+      $('equipment').innerHTML = equipment.map((e) =>
+        `<option value="${e.id}" data-cost="${cost(e)}">${e.name} — $${money(cost(e))}</option>`
+      ).join('');
+
+      $('labor').innerHTML = labor.map((l, i) => {
+        const mid = ((l.estimatedHours.min + l.estimatedHours.max) / 2).toFixed(2);
+        return `<option value="${i}" data-rate="${l.hourlyRate}" data-mid="${mid}">
+          ${l.jobType} / ${l.level} — $${l.hourlyRate}/hr (${l.estimatedHours.min}–${l.estimatedHours.max}h)
+        </option>`;
+      }).join('');
+
+      const syncHours = () => {
+        const opt = selectedOption($('labor'));
+        $('hours').value = opt.dataset.mid;
+        $('hours').min = 0;
+      };
+      $('labor').onchange = syncHours;
+      syncHours();
+
+      $('customer').onchange = () => {
+        const c = customers.find((x) => x.id === $('customer').value);
+        if (!c) { $('customerMeta').hidden = true; return; }
+        $('customerMeta').hidden = false;
+        $('customerMeta').textContent =
+          `${c.address || 'No address'} · ${propertyType(c)} · ${sqft(c)} sqft · ${c.systemType || '—'}` +
+          (c.systemAge != null ? ` · ${c.systemAge} yrs old` : '');
+      };
+
+      $('addLabor').onclick = () => {
+        const opt = selectedOption($('labor'));
+        const hours = Number($('hours').value) || 0;
+        const amount = hours * Number(opt.dataset.rate);
+        lines.push({ label: `${opt.textContent.trim()} × ${hours}h`, amount });
+        renderLines();
+      };
+
+      $('addEquipment').onclick = () => {
+        const opt = selectedOption($('equipment'));
+        lines.push({ label: opt.textContent.split(' — ')[0], amount: Number(opt.dataset.cost) });
+        renderLines();
+      };
+
+      $('lines').onclick = (e) => {
+        const btn = e.target.closest('button[data-i]');
+        if (!btn) return;
+        lines.splice(Number(btn.dataset.i), 1);
+        renderLines();
+      };
+
+      $('printBtn').onclick = () => {
+        const c = customers.find((x) => x.id === $('customer').value);
+        const total = money(lines.reduce((s, l) => s + l.amount, 0));
+        $('estimate').innerHTML = `
+          <h1>Estimate</h1>
+          <p><strong>${c?.name || 'Customer TBD'}</strong><br>${c?.address || ''}<br>${c?.phone || ''}</p>
+          <p>${new Date().toLocaleString()}</p>
+          <ul>${lines.map((l) => `<li>${l.label}: $${money(l.amount)}</li>`).join('')}</ul>
+          <p><strong>Total: $${total}</strong></p>`;
+        window.print();
+      };
+    }
+
+    init().catch((err) => {
+      document.body.insertAdjacentHTML('afterbegin',
+        `<p style="color:#b00020">Could not load data. Serve this folder over HTTP (e.g. <code>python3 -m http.server</code>) then open <code>http://localhost:8000</code>.<br>${err}</p>`);
+    });
+  </script>
+</body>
+</html>
